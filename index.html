@@ -52,7 +52,7 @@
   <div class="card"><div class="label">Trip A</div><div class="val"><span id="tripa">--</span><span class="unit">km</span></div></div>
 </div>
 <div class="row">
-  <div class="card"><div class="label">Fuel code (unconfirmed)</div><div class="val" id="f5">--</div></div>
+  <div class="card"><div class="label">Fuel candidates</div><div class="val" style="font-size:20px"><span id="f5">--</span></div><small>group 6 / group 7 / end byte</small></div>
   <div class="card"><div class="label">Range left (estimate)</div><div class="val"><span id="range">--</span><span class="unit">km</span></div></div>
 </div>
 
@@ -83,7 +83,8 @@
 <div class="card">
   <h2>Live frame from scooter</h2>
   <div class="groups" id="groups">--</div>
-  <small>Six 3-digit groups: speed, ?, odo, ?, Trip A, fuel code. Changes in the ? groups and the fuel code are listed below.</small>
+  <div class="groups" id="tail" style="margin-top:4px"></div>
+  <small>Seven 3-digit groups: speed, ?, odo, ?, Trip A, ?, ?, then the end bytes before the checksum. The ? groups are highlighted, and any change in them or the end bytes is listed below.</small>
   <pre id="changes" style="margin-top:8px;max-height:120px">No changes yet.</pre>
 </div>
 
@@ -130,12 +131,17 @@ function identity(name) {          // type '6': rider name, sent once at connect
   b[27] = 0x52;
   b[28] = checksum(b); b[29] = 0x7f; return b;
 }
-function parseBike(v) {            // speed(3) g2(3) odo(3) g4(3) tripA(3, 0.1 km) code(3)
+function parseBike(v) {            // 30 bytes: A5 37 | 21 digits = speed, g2, odo, g4, tripA (0.1 km), g6, g7 | 5 end bytes | checksum | 7F
   if (!v || v.length < 20 || v[0] !== 0xa5 || v[1] !== 0x37) return null;
-  const s = String.fromCharCode(...v.slice(2, 20));
-  if (!/^\d{18}$/.test(s)) return null;
-  const g = [0, 3, 6, 9, 12, 15].map(i => s.slice(i, i + 3));
-  return { g, speed: +g[0], odo: +g[2], tripA: +g[4] / 10, code: +g[5] };
+  let n = 0; while (n < 21 && 2 + n < v.length && v[2 + n] >= 0x30 && v[2 + n] <= 0x39) n++;
+  if (n < 18) return null;
+  n -= n % 3;
+  const s = String.fromCharCode(...v.slice(2, 2 + n));
+  const g = []; for (let i = 0; i < n; i += 3) g.push(s.slice(i, i + 3));
+  const full = v.length >= 30 && v[29] === 0x7f;
+  const tail = full ? v.slice(2 + n, 28) : v.slice(2 + n);
+  return { g, tail: hex(tail), tb: tail.length ? tail[0] : null, ck: full ? (checksum(v) === v[28] ? "ok" : "bad") : "",
+    speed: +g[0], odo: +g[2], tripA: +g[4] / 10, code: +g[5], g7: g.length > 6 ? +g[6] : null };
 }
 
 // ---- helpers ----
@@ -192,7 +198,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) flush
 window.addEventListener("pagehide", flush);
 
 // ---- logging ----
-let session = "", last = null, fix = null, lastCode = null, lastG = null, sessRows = 0;
+let session = "", last = null, fix = null, lastCode = null, lastG = null, lastTail = null, sessRows = 0;
 const changes = [];
 function addRow(dir, ch, bytes, note) {
   const now = new Date();
@@ -200,7 +206,7 @@ function addRow(dir, ch, bytes, note) {
   if (bytes && bytes.length > 1 && bytes[0] === 0xa5) r.type = String.fromCharCode(bytes[1]);
   const p = dir === "rx" ? parseBike(bytes) : null;
   const src = p || (dir === "mark" ? last : null);
-  if (src) { r.g = src.g.join(" "); r.speed = src.speed; r.odo = src.odo; r.trip = src.tripA; r.code = src.code; }
+  if (src) { r.g = src.g.join(" "); r.speed = src.speed; r.odo = src.odo; r.trip = src.tripA; r.code = src.code; r.g7 = src.g7; r.tail = src.tail; r.tb = src.tb; r.ck = src.ck; }
   if (fix) { r.lat = fix.lat; r.lon = fix.lon; r.acc = Math.round(fix.acc); r.gkmh = fix.spd == null ? "" : (fix.spd * 3.6).toFixed(1); r.gage = ((now.getTime() - fix.t) / 1000).toFixed(1); }
   queue.push(r); total++; sessRows++;
   if (!(r.type === "3" && dir === "tx" && $("hideHb").checked)) {
@@ -222,8 +228,10 @@ function addChange(txt) {
 function render() {
   if (!last) return;
   $("speed").textContent = last.speed; $("odo").textContent = last.odo;
-  $("tripa").textContent = last.tripA.toFixed(1); $("f5").textContent = last.code;
-  $("groups").innerHTML = last.g.map((x, i) => (i === 1 || i === 3 || i === 5) ? "<b>" + x + "</b>" : x).join(" ");
+  $("tripa").textContent = last.tripA.toFixed(1);
+  $("f5").textContent = last.code + " / " + (last.g7 == null ? "-" : last.g7) + " / " + (last.tb == null ? "-" : last.tb);
+  $("groups").innerHTML = last.g.map((x, i) => (i === 1 || i === 3 || i >= 5) ? "<b>" + x + "</b>" : x).join(" ");
+  $("tail").textContent = "end bytes: " + (last.tail || "-") + (last.ck ? "  checksum " + last.ck : "");
   const r = (+$("litres").value) * (+$("mileage").value) - last.tripA;
   $("range").textContent = isFinite(r) ? Math.max(0, Math.round(r)) : "--";
 }
@@ -232,11 +240,12 @@ function onNotify(e) {
   const p = addRow("rx", c.uuid, v);
   if (!p) { addChange("other frame on " + shortCh(c.uuid) + ": " + hex(v)); return; }
   if (lastG) {
-    [1, 3].forEach(i => { if (p.g[i] !== lastG[i]) addChange("group " + (i + 1) + " " + lastG[i] + " -> " + p.g[i] + " (odo " + p.odo + ")"); });
+    [1, 3, 6].forEach(i => { if (p.g[i] !== lastG[i]) addChange("group " + (i + 1) + " " + lastG[i] + " -> " + p.g[i] + " (odo " + p.odo + ", trip " + p.tripA.toFixed(1) + ")"); });
+    if (p.tail !== lastTail) addChange("end bytes " + lastTail + " -> " + p.tail + " (odo " + p.odo + ", trip " + p.tripA.toFixed(1) + ")");
   }
-  if (lastCode !== null && p.code !== lastCode) addChange("fuel code " + lastCode + " -> " + p.code + " (odo " + p.odo + ", trip " + p.tripA.toFixed(1) + ")");
-  if (lastCode === null) addChange("first frame, fuel code " + p.code);
-  lastCode = p.code; lastG = p.g; last = p; render();
+  if (lastCode !== null && p.code !== lastCode) addChange("group 6 " + lastCode + " -> " + p.code + " (odo " + p.odo + ", trip " + p.tripA.toFixed(1) + ")");
+  if (lastCode === null) addChange("first frame: " + p.g.join(" ") + " | end " + p.tail);
+  lastCode = p.code; lastG = p.g; lastTail = p.tail; last = p; render();
 }
 
 // ---- Bluetooth ----
@@ -293,7 +302,7 @@ async function connect() {
   try {
     dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "SAS" }], optionalServices: [SERVICE, "battery_service", "device_information"] });
     dev.addEventListener("gattserverdisconnected", onDisconnect);
-    session = localISO(new Date()).slice(0, 19); sessRows = 0; lastCode = null; lastG = null;
+    session = localISO(new Date()).slice(0, 19); sessRows = 0; lastCode = null; lastG = null; lastTail = null;
     want = true;
     addRow("info", "", null, "session start, device " + (dev.name || "?"));
     await setup();
@@ -332,8 +341,8 @@ $("addnote").onclick = () => { mark($("note").value.trim()); $("note").value = "
 $("note").addEventListener("keydown", e => { if (e.key === "Enter") $("addnote").click(); });
 
 // ---- export / clear ----
-const COLS = ["t", "ms", "s", "dir", "ch", "type", "len", "hex", "g", "speed", "odo", "trip", "code", "lat", "lon", "acc", "gkmh", "gage", "note"];
-const HEAD = ["time", "ms", "session", "dir", "char", "type", "len", "hex", "groups", "speed", "odo", "tripA", "fuel_code", "lat", "lon", "gps_acc_m", "gps_kmh", "gps_age_s", "note"];
+const COLS = ["t", "ms", "s", "dir", "ch", "type", "len", "hex", "g", "speed", "odo", "trip", "code", "g7", "tail", "tb", "ck", "lat", "lon", "acc", "gkmh", "gage", "note"];
+const HEAD = ["time", "ms", "session", "dir", "char", "type", "len", "hex", "groups", "speed", "odo", "tripA", "group6", "group7", "end_bytes", "end_byte1", "checksum", "lat", "lon", "gps_acc_m", "gps_kmh", "gps_age_s", "note"];
 const esc = x => { const s = x == null ? "" : String(x); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 $("dl").onclick = async () => {
   const rows = await allRows();

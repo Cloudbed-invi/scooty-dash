@@ -39,7 +39,7 @@
 </style>
 </head>
 <body>
-<h1>Scooty Dash <small style="font-weight:400">v4, fuel decoded</small></h1>
+<h1>Scooty Dash <small style="font-weight:400">v5, arrow test</small></h1>
 <div id="status">Close the Suzuki app first, then tap Connect. If you switch the ignition off and on, the page reconnects by itself and keeps one log.</div>
 <button id="btn">Connect to scooter</button>
 
@@ -107,16 +107,31 @@
 </div>
 
 <details class="card" id="arrowcard">
-  <summary><b>Arrow test</b> <small>(sends one navigation message per tap)</small></summary>
-  <small>Uses a navigation message copied from the Suzuki app's own traffic and changes only the arrow code byte, then fixes the checksum. Nothing is sent until you tap Send once. Afterwards, add a mark saying what the dash showed.</small>
-  <label class="f" style="display:block;margin-top:8px">Captured navigation message (hex, 30 bytes, starts a531)
-    <textarea id="navbase" rows="3" style="width:100%;margin-top:4px;background:#0f1317;color:var(--fg);border:1px solid #2f3944;border-radius:8px;padding:8px;font:13px ui-monospace,monospace"></textarea></label>
-  <div class="stat" id="navst"></div>
-  <div class="line">
-    <label class="f" style="margin:0">Arrow code (hex) <input id="navcode" type="text" maxlength="2" value="0e" style="width:70px"></label>
+  <summary><b>Arrow test</b> <small>(only sends when you tap)</small></summary>
+  <small>Replays a navigation message copied from the Suzuki app's own traffic (your Dec 7 capture), with only the arrow code changed and the checksum fixed. While it runs, the heartbeat also says "navigation on", as the app does. After each code, add a mark saying what the dash showed.</small>
+  <label class="f" style="margin-top:8px">Arrow code
+    <select id="navcode" style="width:190px;background:#0f1317;color:var(--fg);border:1px solid #2f3944;border-radius:8px;padding:8px;font-size:16px">
+      <option value="0e">0e: right turn (known)</option>
+      <option value="04">04: seen near destination</option>
+      <option value="1b">1b: unknown (most common)</option>
+      <option value="21">21: unknown</option>
+      <option value="20">20: unknown</option>
+      <option value="1f">1f: unknown</option>
+      <option value="1c">1c: unknown</option>
+      <option value="01">01: unknown</option>
+      <option value="06">06: unknown</option>
+      <option value="2e">2e: unknown (sent at start)</option>
+      <option value="x">Other code...</option>
+    </select></label>
+  <label class="f" id="navotherrow" style="display:none">Other code (hex)<input id="navother" type="text" maxlength="2" placeholder="e.g. 0a"></label>
+  <div class="row" style="margin:8px 0 0">
     <button class="sm" id="navsend" disabled>Send once</button>
+    <button class="sec sm" id="navhold" disabled>Hold for 10 s</button>
   </div>
-  <small>Known: 0e = right turn, 04 = near destination. Seen but unknown: 01 06 1b 1c 1f 20 21 2e.</small>
+  <div class="stat" id="navst"></div>
+  <details style="margin-top:8px"><summary><small>Captured message used</small></summary>
+    <textarea id="navbase" rows="3" style="width:100%;margin-top:4px;background:#0f1317;color:var(--fg);border:1px solid #2f3944;border-radius:8px;padding:8px;font:13px ui-monospace,monospace"></textarea>
+  </details>
 </details>
 
 <button class="sec" id="dl">Download log (CSV)</button>
@@ -130,11 +145,12 @@
 // ---- protocol (decoded from the Suzuki Ride Connect app's Bluetooth traffic) ----
 // Phone -> scooter: A5 | type | body | checksum | 7F (30 bytes); checksum = 255 - (sum(bytes[1..27]) mod 256)
 // Scooter -> phone, type '7': 'A5 37' + 18 ASCII digits = six 3-digit groups
+let navActive = false;
 function checksum(b) { let s = 0; for (let i = 1; i < 28; i++) s += b[i]; return (255 - (s % 256)) & 0xff; }
 function ascii(str, arr, at) { for (let i = 0; i < str.length; i++) arr[at + i] = str.charCodeAt(i); }
 function heartbeat(d) {            // type '3': phone clock, about once a second
   const b = new Uint8Array(30).fill(0xff);
-  b[0] = 0xa5; b[1] = 0x33; b[2] = 0x32; b[3] = 0x4e;
+  b[0] = 0xa5; b[1] = 0x33; b[2] = navActive ? 0x31 : 0x32; b[3] = 0x4e;   // '1' while navigating, '2' otherwise (from the app's traffic)
   const p = n => String(n).padStart(2, "0");
   ascii("2" + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()), b, 7);
   b[14] = 0x4e; b[15] = 0x4e;
@@ -372,32 +388,59 @@ $("addnote").onclick = () => { mark($("note").value.trim()); $("note").value = "
 $("note").addEventListener("keydown", e => { if (e.key === "Enter") $("addnote").click(); });
 
 // ---- arrow test: replay a captured type-1 frame with one byte changed ----
-let navOk = null;
+// Captured from the Suzuki app on 2026-12-07: A5 31 | code | FF | "02.9K" to turn | "1013AM" ETA | FF FF FF | "66.3K" left | "11" | FF FF FF | ck | 7F
+const NAV_DEFAULT = "a5310eff30322e394b31303133414dffffff36362e334b3131ffffffe67f";
+let navOk = null, holdTimer = null;
 function checkNav() {
   const h = $("navbase").value.replace(/[^0-9a-f]/gi, "").toLowerCase();
   navOk = null;
-  if (!h) { $("navst").textContent = "Paste a captured navigation message to enable sending."; }
-  else if (h.length !== 60) { $("navst").textContent = "Needs 30 bytes (60 hex characters); this has " + h.length / 2 + "."; }
+  if (h.length !== 60) { $("navst").textContent = "The captured message needs 30 bytes."; }
   else {
     const b = new Uint8Array(30); for (let i = 0; i < 30; i++) b[i] = parseInt(h.substr(i * 2, 2), 16);
     if (b[0] !== 0xa5 || b[1] !== 0x31 || b[29] !== 0x7f) $("navst").textContent = "Not a navigation message (must start a531 and end 7f).";
     else if (checksum(b) !== b[28]) $("navst").textContent = "Checksum doesn't match, so this isn't an exact copy of a captured message.";
-    else { navOk = b; $("navst").textContent = "Captured message OK. Its own arrow code is " + p2(b[2].toString(16)) + "."; }
+    else { navOk = b; if (!$("navst").dataset.sent) $("navst").textContent = "Ready. The dash should show " + String.fromCharCode(...b.slice(4, 9)) + " to the turn."; }
   }
-  $("navsend").disabled = !(navOk && wr && dev && dev.gatt.connected);
-  try { localStorage.setItem("scooty_nav", $("navbase").value); } catch (e) {}
+  const ready = !!(navOk && wr && dev && dev.gatt.connected);
+  $("navsend").disabled = !ready || !!holdTimer; $("navhold").disabled = !ready && !holdTimer;
 }
-$("navbase").addEventListener("input", checkNav);
-$("navsend").onclick = async () => {
-  checkNav();
-  const c = parseInt($("navcode").value, 16);
-  if (!navOk || !(c >= 0 && c <= 255)) { say("Arrow code must be one hex byte, like 0e.", "bad"); return; }
+function navCode() {
+  const v = $("navcode").value === "x" ? $("navother").value : $("navcode").value;
+  const c = parseInt(v, 16); return /^[0-9a-f]{1,2}$/i.test(v || "") && c >= 0 && c <= 255 ? c : null;
+}
+async function sendNav(note) {
+  const c = navCode(); if (c === null) { say("Arrow code must be one hex byte, like 0e.", "bad"); return false; }
   const b = navOk.slice(); b[2] = c; b[28] = checksum(b);
-  try { await wr.writeValueWithoutResponse(b); addRow("tx", CH_WRITE, b, "arrow test code " + p2(c.toString(16))); say("Sent arrow code " + p2(c.toString(16)) + ". Add a mark with what the dash shows.", "ok"); }
+  await wr.writeValueWithoutResponse(b); addRow("tx", CH_WRITE, b, note + " code " + p2(c.toString(16))); return true;
+}
+function stopHold(why) {
+  clearInterval(holdTimer); holdTimer = null; navActive = false; $("navhold").textContent = "Hold for 10 s";
+  addRow("info", "", null, "arrow test stopped" + (why ? ": " + why : "")); checkNav();
+}
+$("navcode").onchange = () => { $("navotherrow").style.display = $("navcode").value === "x" ? "" : "none"; };
+$("navsend").onclick = async () => {
+  checkNav(); if (!navOk) return;
+  navActive = true;
+  try { if (await sendNav("arrow test once")) { $("navst").dataset.sent = 1; $("navst").textContent = "Sent code " + p2(navCode().toString(16)) + " once. Add a mark with what the dash shows."; } }
   catch (e) { say("Send failed: " + e.message, "bad"); }
+  setTimeout(() => { if (!holdTimer) navActive = false; }, 3000);
 };
-setInterval(() => { $("navsend").disabled = !(navOk && wr && dev && dev.gatt.connected); }, 1000);
-try { $("navbase").value = localStorage.getItem("scooty_nav") || ""; } catch (e) {}
+$("navhold").onclick = async () => {
+  if (holdTimer) { stopHold("stopped by you"); return; }
+  checkNav(); if (!navOk) return;
+  navActive = true; let n = 0;
+  const tick = async () => {
+    if (!(dev && dev.gatt.connected) || n >= 10) { stopHold(n >= 10 ? "10 s done" : "disconnected"); return; }
+    n++; try { await sendNav("arrow test hold " + n + "/10"); } catch (e) { stopHold("send failed: " + e.message); }
+  };
+  holdTimer = setInterval(tick, 1000); tick();
+  $("navhold").textContent = "Stop"; $("navst").dataset.sent = 1;
+  $("navst").textContent = "Holding code " + p2(navCode().toString(16)) + " for 10 s. Add a mark with what the dash shows.";
+  checkNav();
+};
+$("navbase").addEventListener("input", checkNav);
+$("navbase").value = NAV_DEFAULT;
+setInterval(checkNav, 1000);
 checkNav();
 
 // ---- export / clear ----

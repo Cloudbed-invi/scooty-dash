@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101418">
+<title>Scooty Dash</title>
+<style>
+  :root { --bg:#101418; --card:#1a2027; --fg:#e8edf2; --mute:#8b97a3; --acc:#22c1dc; --warn:#ffb020; --bad:#ff5a5a; }
+  * { box-sizing:border-box; min-width:0; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.4 system-ui,sans-serif; padding:14px; max-width:520px; margin-inline:auto; }
+  h1 { font-size:18px; margin:0 0 10px; font-weight:600; }
+  h2 { font-size:13px; margin:0 0 8px; font-weight:600; color:var(--mute); }
+  .row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; margin-bottom:10px; }
+  .row3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+  .card { background:var(--card); border-radius:12px; padding:12px; margin-bottom:10px; }
+  .row .card { margin-bottom:0; }
+  .label { color:var(--mute); font-size:12px; text-transform:uppercase; letter-spacing:.05em; }
+  .val { font-size:30px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .unit { font-size:14px; color:var(--mute); margin-left:4px; font-weight:400; }
+  .big .val { font-size:56px; }
+  button { background:var(--acc); color:#04222a; border:0; border-radius:10px; padding:12px 16px; font-size:16px; font-weight:600; width:100%; margin-bottom:10px; min-height:44px; }
+  button.sec { background:#2a323b; color:var(--fg); font-weight:500; }
+  button.sm { margin:0; padding:10px 6px; font-size:14px; }
+  button.on { background:var(--warn); color:#2a1a00; }
+  button:disabled { opacity:.5; }
+  label.f { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:6px 0; font-size:14px; }
+  input[type=number], input[type=text] { width:110px; background:#0f1317; color:var(--fg); border:1px solid #2f3944; border-radius:8px; padding:8px; font-size:16px; }
+  .line { display:flex; gap:8px; margin-top:8px; }
+  .line input[type=text] { flex:1; width:auto; }
+  .line button { width:auto; margin:0; }
+  #status { color:var(--mute); font-size:13px; margin-bottom:10px; min-height:18px; }
+  pre { font:11px/1.35 ui-monospace,monospace; color:var(--mute); max-height:180px; overflow:auto; white-space:pre; background:#0f1317; border-radius:8px; padding:8px; margin:0; }
+  .groups { font:15px ui-monospace,monospace; letter-spacing:.04em; word-break:break-all; }
+  .groups b { color:var(--acc); font-weight:600; }
+  .ok { color:var(--acc); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  small { color:var(--mute); }
+  .stat { font-size:13px; color:var(--mute); margin:6px 0 0; }
+</style>
+</head>
+<body>
+<h1>Scooty Dash</h1>
+<div id="status">Close the Suzuki app first, then tap Connect.</div>
+<button id="btn">Connect to scooter</button>
+
+<div class="card big">
+  <div class="label">Speed</div>
+  <div class="val"><span id="speed">--</span><span class="unit">km/h</span> <span class="unit" id="gspd"></span></div>
+</div>
+<div class="row">
+  <div class="card"><div class="label">Odometer</div><div class="val"><span id="odo">--</span><span class="unit">km</span></div></div>
+  <div class="card"><div class="label">Trip A</div><div class="val"><span id="tripa">--</span><span class="unit">km</span></div></div>
+</div>
+<div class="row">
+  <div class="card"><div class="label">Fuel code (unconfirmed)</div><div class="val" id="f5">--</div></div>
+  <div class="card"><div class="label">Range left (estimate)</div><div class="val"><span id="range">--</span><span class="unit">km</span></div></div>
+</div>
+
+<div class="card">
+  <h2>Logger</h2>
+  <button class="sec" id="gps">Start GPS (optional)</button>
+  <div class="stat" id="gpsst">GPS off. Turn it on to tag every row with your position.</div>
+  <div class="label" style="margin-top:12px">Quick marks</div>
+  <div class="row3" style="margin-top:6px">
+    <button class="sec sm" data-note="full tank">Full tank</button>
+    <button class="sec sm" data-note="fuel bar dropped">Bar dropped</button>
+    <button class="sec sm" data-note="refuelled">Refuelled</button>
+    <button class="sec sm" data-note="reserve light on">Reserve on</button>
+    <button class="sec sm" data-note="engine off">Engine off</button>
+    <button class="sec sm" data-note="engine on">Engine on</button>
+  </div>
+  <div class="line">
+    <label class="f" style="margin:0">Bars on display <input id="bars" type="number" min="0" max="10" step="1" style="width:70px"></label>
+    <button class="sec sm" id="logbars">Log bars</button>
+  </div>
+  <div class="line">
+    <input id="note" type="text" maxlength="120" placeholder="Note, e.g. filled 2.1 L">
+    <button class="sec sm" id="addnote">Add mark</button>
+  </div>
+  <div class="stat" id="logst">0 rows stored on this phone.</div>
+</div>
+
+<div class="card">
+  <h2>Live frame from scooter</h2>
+  <div class="groups" id="groups">--</div>
+  <small>Six 3-digit groups: speed, ?, odo, ?, Trip A, fuel code. Changes in the ? groups and the fuel code are listed below.</small>
+  <pre id="changes" style="margin-top:8px;max-height:120px">No changes yet.</pre>
+</div>
+
+<div class="card">
+  <h2>Range settings</h2>
+  <label class="f">Mileage (km/L)<input id="mileage" type="number" step="0.5" value="35"></label>
+  <label class="f">Litres at last fill<input id="litres" type="number" step="0.1" value="5.3"></label>
+  <small>Reset Trip A on the scooter every time you fill. Range = litres x mileage - Trip A. Rough until fuel is decoded.</small>
+</div>
+
+<div class="card">
+  <label class="f"><span>Send rider name (off = try without)</span><input id="useName" type="checkbox"></label>
+  <label class="f">Name<input id="name" type="text" maxlength="15" placeholder="max 15 chars"></label>
+  <label class="f"><span>Log heartbeat writes</span><input id="logHb" type="checkbox" checked></label>
+  <label class="f"><span>Hide heartbeats in raw view</span><input id="hideHb" type="checkbox" checked></label>
+</div>
+
+<button class="sec" id="dl">Download log (CSV)</button>
+<button class="sec" id="clr">Clear stored log</button>
+<pre id="log"></pre>
+<p><small>Everything stays on this phone (browser storage). Nothing is sent anywhere. Works in Chrome on Android; iPhone browsers have no Web Bluetooth.</small></p>
+
+<script>
+{
+"use strict";
+// ---- protocol (decoded from the Suzuki Ride Connect app's Bluetooth traffic) ----
+// Phone -> scooter: A5 | type | body | checksum | 7F (30 bytes); checksum = 255 - (sum(bytes[1..27]) mod 256)
+// Scooter -> phone, type '7': 'A5 37' + 18 ASCII digits = six 3-digit groups
+function checksum(b) { let s = 0; for (let i = 1; i < 28; i++) s += b[i]; return (255 - (s % 256)) & 0xff; }
+function ascii(str, arr, at) { for (let i = 0; i < str.length; i++) arr[at + i] = str.charCodeAt(i); }
+function heartbeat(d) {            // type '3': phone clock, about once a second
+  const b = new Uint8Array(30).fill(0xff);
+  b[0] = 0xa5; b[1] = 0x33; b[2] = 0x32; b[3] = 0x4e;
+  const p = n => String(n).padStart(2, "0");
+  ascii("2" + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()), b, 7);
+  b[14] = 0x4e; b[15] = 0x4e;
+  b[28] = checksum(b); b[29] = 0x7f; return b;
+}
+function identity(name) {          // type '6': rider name, sent once at connect by the app
+  const b = new Uint8Array(30).fill(0xff);
+  b[0] = 0xa5; b[1] = 0x36;
+  ascii(name.slice(0, 15).toUpperCase().padEnd(15, " "), b, 2);
+  for (let i = 17; i < 22; i++) b[i] = 0;
+  b[27] = 0x52;
+  b[28] = checksum(b); b[29] = 0x7f; return b;
+}
+function parseBike(v) {            // speed(3) g2(3) odo(3) g4(3) tripA(3, 0.1 km) code(3)
+  if (!v || v.length < 20 || v[0] !== 0xa5 || v[1] !== 0x37) return null;
+  const s = String.fromCharCode(...v.slice(2, 20));
+  if (!/^\d{18}$/.test(s)) return null;
+  const g = [0, 3, 6, 9, 12, 15].map(i => s.slice(i, i + 3));
+  return { g, speed: +g[0], odo: +g[2], tripA: +g[4] / 10, code: +g[5] };
+}
+
+// ---- helpers ----
+const $ = id => document.getElementById(id);
+const hex = v => Array.from(v, x => x.toString(16).padStart(2, "0")).join("");
+const p2 = (n, w = 2) => String(n).padStart(w, "0");
+function localISO(d) {
+  const o = -d.getTimezoneOffset(), a = Math.abs(o);
+  return d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" + p2(d.getDate()) + "T" + p2(d.getHours()) + ":" + p2(d.getMinutes()) + ":" +
+    p2(d.getSeconds()) + "." + p2(d.getMilliseconds(), 3) + (o >= 0 ? "+" : "-") + p2(a / 60 | 0) + ":" + p2(a % 60);
+}
+const shortCh = u => (u || "").startsWith("0000") ? u.slice(4, 8) : (u || "").slice(0, 8);
+function say(msg, cls) { $("status").className = cls || ""; $("status").textContent = msg; }
+
+// ---- storage: IndexedDB on this phone only ----
+const STORE = "rows";
+let db = null, queue = [], total = 0, mem = [];
+function openDB() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open("scootylog", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(STORE, { autoIncrement: true });
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+function flush() {
+  if (!queue.length) return;
+  const batch = queue; queue = [];
+  if (!db) { mem.push(...batch); return; }
+  try {
+    const tx = db.transaction(STORE, "readwrite"); const st = tx.objectStore(STORE);
+    batch.forEach(r => st.add(r));
+    tx.onerror = () => mem.push(...batch);
+  } catch (e) { mem.push(...batch); }
+}
+function allRows() {
+  flush();
+  return new Promise(res => {
+    if (!db) return res(mem.slice());
+    try {
+      const rq = db.transaction(STORE).objectStore(STORE).getAll();
+      rq.onsuccess = () => res(rq.result.concat(mem)); rq.onerror = () => res(mem.slice());
+    } catch (e) { res(mem.slice()); }
+  });
+}
+function countRows() {
+  return new Promise(res => {
+    if (!db) return res(mem.length);
+    const rq = db.transaction(STORE).objectStore(STORE).count();
+    rq.onsuccess = () => res(rq.result + mem.length); rq.onerror = () => res(mem.length);
+  });
+}
+setInterval(flush, 2000);
+document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); else if (dev && dev.gatt.connected) lockScreen(); });
+window.addEventListener("pagehide", flush);
+
+// ---- logging ----
+let session = "", last = null, fix = null, lastCode = null, lastG = null, sessRows = 0;
+const changes = [];
+function addRow(dir, ch, bytes, note) {
+  const now = new Date();
+  const r = { t: localISO(now), ms: now.getTime(), s: session, dir, ch: shortCh(ch), len: bytes ? bytes.length : "", hex: bytes ? hex(bytes) : "", note: note || "" };
+  if (bytes && bytes.length > 1 && bytes[0] === 0xa5) r.type = String.fromCharCode(bytes[1]);
+  const p = dir === "rx" ? parseBike(bytes) : null;
+  const src = p || (dir === "mark" ? last : null);
+  if (src) { r.g = src.g.join(" "); r.speed = src.speed; r.odo = src.odo; r.trip = src.tripA; r.code = src.code; }
+  if (fix) { r.lat = fix.lat; r.lon = fix.lon; r.acc = Math.round(fix.acc); r.gkmh = fix.spd == null ? "" : (fix.spd * 3.6).toFixed(1); r.gage = ((now.getTime() - fix.t) / 1000).toFixed(1); }
+  queue.push(r); total++; sessRows++;
+  if (!(r.type === "3" && dir === "tx" && $("hideHb").checked)) {
+    const l = $("log");
+    l.textContent += r.t.slice(11, 19) + " " + dir + " " + r.ch + " " + (r.hex || "") + (note ? " " + note : "") + "\n";
+    if (l.textContent.length > 12000) l.textContent = l.textContent.slice(-8000);
+    l.scrollTop = l.scrollHeight;
+  }
+  $("logst").textContent = total + " rows stored on this phone" + (session ? ", " + sessRows + " this session." : ".");
+  return p;
+}
+function addChange(txt) {
+  changes.unshift(new Date().toTimeString().slice(0, 8) + "  " + txt);
+  if (changes.length > 40) changes.pop();
+  $("changes").textContent = changes.join("\n");
+}
+
+// ---- display ----
+function render() {
+  if (!last) return;
+  $("speed").textContent = last.speed; $("odo").textContent = last.odo;
+  $("tripa").textContent = last.tripA.toFixed(1); $("f5").textContent = last.code;
+  $("groups").innerHTML = last.g.map((x, i) => (i === 1 || i === 3 || i === 5) ? "<b>" + x + "</b>" : x).join(" ");
+  const r = (+$("litres").value) * (+$("mileage").value) - last.tripA;
+  $("range").textContent = isFinite(r) ? Math.max(0, Math.round(r)) : "--";
+}
+function onNotify(e) {
+  const c = e.target, v = new Uint8Array(c.value.buffer.slice(c.value.byteOffset, c.value.byteOffset + c.value.byteLength));
+  const p = addRow("rx", c.uuid, v);
+  if (!p) { addChange("other frame on " + shortCh(c.uuid) + ": " + hex(v)); return; }
+  if (lastG) {
+    [1, 3].forEach(i => { if (p.g[i] !== lastG[i]) addChange("group " + (i + 1) + " " + lastG[i] + " -> " + p.g[i] + " (odo " + p.odo + ")"); });
+  }
+  if (lastCode !== null && p.code !== lastCode) addChange("fuel code " + lastCode + " -> " + p.code + " (odo " + p.odo + ", trip " + p.tripA.toFixed(1) + ")");
+  if (lastCode === null) addChange("first frame, fuel code " + p.code);
+  lastCode = p.code; lastG = p.g; last = p; render();
+}
+
+// ---- Bluetooth ----
+const SERVICE = "0000fefb-0000-1000-8000-00805f9b34fb";
+const CH_WRITE = "00000001-0000-1000-8000-008025000000";
+const CH_MAIN = "00000002-0000-1000-8000-008025000000";
+let dev = null, wr = null, timer = null, wake = null, want = false, retries = 0;
+async function lockScreen() { try { if ("wakeLock" in navigator) wake = await navigator.wakeLock.request("screen"); } catch (e) {} }
+async function send(b) { await wr.writeValueWithoutResponse(b); if (b[1] !== 0x33 || $("logHb").checked) addRow("tx", CH_WRITE, b); }
+async function setup() {
+  say("Connecting...");
+  const srv = await dev.gatt.connect();
+  let svcs = [];
+  try { svcs = await srv.getPrimaryServices(); } catch (e) { svcs = [await srv.getPrimaryService(SERVICE)]; }
+  wr = null;
+  for (const svc of svcs) {
+    let chars = [];
+    try { chars = await svc.getCharacteristics(); } catch (e) { continue; }
+    for (const c of chars) {
+      const pr = c.properties, props = ["read", "write", "writeWithoutResponse", "notify", "indicate"].filter(k => pr[k]).join("|");
+      addRow("info", c.uuid, null, "service " + shortCh(svc.uuid) + " char " + c.uuid + " " + props);
+      if (c.uuid === CH_WRITE) wr = c;
+      if (pr.notify || pr.indicate) {
+        c.addEventListener("characteristicvaluechanged", onNotify);
+        try { await c.startNotifications(); } catch (e) { addRow("info", c.uuid, null, "subscribe failed: " + e.message); }
+      }
+      if (pr.read) {
+        try { const v = await c.readValue(); addRow("read", c.uuid, new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength))); }
+        catch (e) { addRow("info", c.uuid, null, "read failed: " + e.message); }
+      }
+    }
+  }
+  if (!wr) throw new Error("write characteristic not found");
+  if ($("useName").checked && $("name").value.trim()) await send(identity($("name").value));
+  await send(heartbeat(new Date()));
+  clearInterval(timer);
+  timer = setInterval(() => send(heartbeat(new Date())).catch(e => addRow("info", "", null, "write failed: " + e.message)), 1000);
+  retries = 0;
+  say("Connected. Waiting for data (it can take 5 s)...", "ok");
+  $("btn").textContent = "Disconnect";
+  lockScreen();
+}
+function onDisconnect() {
+  clearInterval(timer); flush();
+  addRow("info", "", null, "disconnected");
+  if (want && retries < 20) {
+    retries++; say("Lost the scooter, reconnecting (try " + retries + ")...", "warn");
+    setTimeout(() => setup().catch(e => { addRow("info", "", null, "reconnect failed: " + e.message); if (want && !dev.gatt.connected) onDisconnect(); }), 2000);
+    return;
+  }
+  want = false; say("Disconnected.", "warn"); $("btn").textContent = "Connect to scooter";
+}
+async function connect() {
+  try {
+    dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "SAS" }], optionalServices: [SERVICE, "battery_service", "device_information"] });
+    dev.addEventListener("gattserverdisconnected", onDisconnect);
+    session = localISO(new Date()).slice(0, 19); sessRows = 0; lastCode = null; lastG = null;
+    want = true;
+    addRow("info", "", null, "session start, device " + (dev.name || "?"));
+    await setup();
+    try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+    save();
+  } catch (e) { want = false; say("Could not connect: " + e.message, "bad"); }
+}
+$("btn").onclick = () => {
+  if (dev && dev.gatt.connected) { want = false; dev.gatt.disconnect(); return; }
+  if (!navigator.bluetooth) { say("Web Bluetooth not available. Use Chrome on Android over https.", "bad"); return; }
+  connect();
+};
+
+// ---- GPS (only after a tap) ----
+let watchId = null;
+$("gps").onclick = () => {
+  if (watchId !== null) {
+    navigator.geolocation.clearWatch(watchId); watchId = null; fix = null;
+    $("gps").textContent = "Start GPS (optional)"; $("gps").classList.remove("on"); $("gpsst").textContent = "GPS off."; $("gspd").textContent = ""; return;
+  }
+  if (!navigator.geolocation) { $("gpsst").textContent = "No GPS in this browser."; return; }
+  $("gpsst").textContent = "Waiting for a GPS fix...";
+  watchId = navigator.geolocation.watchPosition(p => {
+    const c = p.coords; fix = { lat: +c.latitude.toFixed(6), lon: +c.longitude.toFixed(6), acc: c.accuracy, spd: c.speed, t: p.timestamp };
+    $("gpsst").textContent = "GPS on, accuracy " + Math.round(c.accuracy) + " m.";
+    $("gspd").textContent = c.speed == null ? "" : "GPS " + Math.round(c.speed * 3.6);
+  }, e => { $("gpsst").textContent = "GPS error: " + e.message; }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
+  $("gps").textContent = "Stop GPS"; $("gps").classList.add("on");
+};
+
+// ---- marks ----
+function mark(text) { if (!text) return; addRow("mark", "", null, text); addChange("mark: " + text); flush(); }
+document.querySelectorAll("button[data-note]").forEach(b => b.onclick = () => mark(b.dataset.note));
+$("logbars").onclick = () => { const v = $("bars").value.trim(); if (v !== "") mark("bars=" + v); };
+$("addnote").onclick = () => { mark($("note").value.trim()); $("note").value = ""; };
+$("note").addEventListener("keydown", e => { if (e.key === "Enter") $("addnote").click(); });
+
+// ---- export / clear ----
+const COLS = ["t", "ms", "s", "dir", "ch", "type", "len", "hex", "g", "speed", "odo", "trip", "code", "lat", "lon", "acc", "gkmh", "gage", "note"];
+const HEAD = ["time", "ms", "session", "dir", "char", "type", "len", "hex", "groups", "speed", "odo", "tripA", "fuel_code", "lat", "lon", "gps_acc_m", "gps_kmh", "gps_age_s", "note"];
+const esc = x => { const s = x == null ? "" : String(x); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+$("dl").onclick = async () => {
+  const rows = await allRows();
+  if (!rows.length) { say("Nothing logged yet.", "warn"); return; }
+  const csv = HEAD.join(",") + "\n" + rows.map(r => COLS.map(k => esc(r[k])).join(",")).join("\n") + "\n";
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  const d = new Date(); a.download = "scooty-log-" + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + "-" + p2(d.getHours()) + p2(d.getMinutes()) + ".csv";
+  document.body.appendChild(a); a.click(); a.remove();
+  say("Saved " + rows.length + " rows to Downloads.", "ok");
+};
+let clrArmed = 0;
+$("clr").onclick = () => {
+  if (Date.now() - clrArmed > 4000) { clrArmed = Date.now(); $("clr").textContent = "Tap again to delete all stored rows"; setTimeout(() => $("clr").textContent = "Clear stored log", 4000); return; }
+  queue = []; mem = []; total = 0; sessRows = 0;
+  if (db) { try { db.transaction(STORE, "readwrite").objectStore(STORE).clear(); } catch (e) {} }
+  $("clr").textContent = "Clear stored log"; $("logst").textContent = "0 rows stored on this phone."; say("Log cleared.", "ok");
+};
+
+// ---- settings ----
+function save() { try { localStorage.setItem("scooty", JSON.stringify({ m: $("mileage").value, l: $("litres").value, n: $("name").value, u: $("useName").checked, hb: $("logHb").checked, hh: $("hideHb").checked })); } catch (e) {} }
+function load() {
+  try {
+    const o = JSON.parse(localStorage.getItem("scooty") || "{}");
+    if (o.m) $("mileage").value = o.m; if (o.l) $("litres").value = o.l; if (o.n) $("name").value = o.n;
+    $("useName").checked = !!o.u; if (o.hb === false) $("logHb").checked = false; if (o.hh === false) $("hideHb").checked = false;
+  } catch (e) {}
+}
+["mileage", "litres", "name", "useName", "logHb", "hideHb"].forEach(i => $(i).addEventListener("change", () => { save(); render(); }));
+load();
+openDB().then(d => { db = d; return countRows(); }).then(n => { total = n; $("logst").textContent = n + " rows stored on this phone."; })
+  .catch(() => { $("logst").textContent = "Browser storage unavailable: the log is kept in memory until you close the page."; });
+}
+</script>
+</body>
+</html>

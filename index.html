@@ -40,7 +40,7 @@
 </head>
 <body>
 <h1>Scooty Dash</h1>
-<div id="status">Close the Suzuki app first, then tap Connect.</div>
+<div id="status">Close the Suzuki app first, then tap Connect. If you switch the ignition off and on, the page reconnects by itself and keeps one log.</div>
 <button id="btn">Connect to scooter</button>
 
 <div class="card big">
@@ -101,6 +101,19 @@
   <label class="f"><span>Log heartbeat writes</span><input id="logHb" type="checkbox" checked></label>
   <label class="f"><span>Hide heartbeats in raw view</span><input id="hideHb" type="checkbox" checked></label>
 </div>
+
+<details class="card" id="arrowcard">
+  <summary><b>Arrow test</b> <small>(sends one navigation message per tap)</small></summary>
+  <small>Uses a navigation message copied from the Suzuki app's own traffic and changes only the arrow code byte, then fixes the checksum. Nothing is sent until you tap Send once. Afterwards, add a mark saying what the dash showed.</small>
+  <label class="f" style="display:block;margin-top:8px">Captured navigation message (hex, 30 bytes, starts a531)
+    <textarea id="navbase" rows="3" style="width:100%;margin-top:4px;background:#0f1317;color:var(--fg);border:1px solid #2f3944;border-radius:8px;padding:8px;font:13px ui-monospace,monospace"></textarea></label>
+  <div class="stat" id="navst"></div>
+  <div class="line">
+    <label class="f" style="margin:0">Arrow code (hex) <input id="navcode" type="text" maxlength="2" value="0e" style="width:70px"></label>
+    <button class="sm" id="navsend" disabled>Send once</button>
+  </div>
+  <small>Known: 0e = right turn, 04 = near destination. Seen but unknown: 01 06 1b 1c 1f 20 21 2e.</small>
+</details>
 
 <button class="sec" id="dl">Download log (CSV)</button>
 <button class="sec" id="clr">Clear stored log</button>
@@ -290,13 +303,21 @@ async function setup() {
 }
 function onDisconnect() {
   clearInterval(timer); flush();
-  addRow("info", "", null, "disconnected");
-  if (want && retries < 20) {
-    retries++; say("Lost the scooter, reconnecting (try " + retries + ")...", "warn");
-    setTimeout(() => setup().catch(e => { addRow("info", "", null, "reconnect failed: " + e.message); if (want && !dev.gatt.connected) onDisconnect(); }), 2000);
+  if (retries === 0) addRow("info", "", null, "disconnected");
+  if (want) {
+    retries++;
+    say("Scooter not reachable (ignition off?). Retrying, try " + retries + ". Tap Stop to give up.", "warn");
+    $("btn").textContent = "Stop reconnecting";
+    setTimeout(() => {
+      if (!want) return;
+      setup().then(() => addRow("info", "", null, "reconnected")).catch(e => {
+        if (retries % 10 === 1) addRow("info", "", null, "reconnect failed: " + e.message);
+        if (want && !(dev && dev.gatt.connected)) onDisconnect();
+      });
+    }, Math.min(5000, 1000 + retries * 500));
     return;
   }
-  want = false; say("Disconnected.", "warn"); $("btn").textContent = "Connect to scooter";
+  say("Disconnected.", "warn"); $("btn").textContent = "Connect to scooter";
 }
 async function connect() {
   try {
@@ -311,7 +332,8 @@ async function connect() {
   } catch (e) { want = false; say("Could not connect: " + e.message, "bad"); }
 }
 $("btn").onclick = () => {
-  if (dev && dev.gatt.connected) { want = false; dev.gatt.disconnect(); return; }
+  if (dev && dev.gatt.connected) { want = false; retries = 0; dev.gatt.disconnect(); return; }
+  if (want) { want = false; retries = 0; addRow("info", "", null, "stopped reconnecting"); say("Stopped. Tap Connect to start again.", "warn"); $("btn").textContent = "Connect to scooter"; return; }
   if (!navigator.bluetooth) { say("Web Bluetooth not available. Use Chrome on Android over https.", "bad"); return; }
   connect();
 };
@@ -339,6 +361,35 @@ document.querySelectorAll("button[data-note]").forEach(b => b.onclick = () => ma
 $("logbars").onclick = () => { const v = $("bars").value.trim(); if (v !== "") mark("bars=" + v); };
 $("addnote").onclick = () => { mark($("note").value.trim()); $("note").value = ""; };
 $("note").addEventListener("keydown", e => { if (e.key === "Enter") $("addnote").click(); });
+
+// ---- arrow test: replay a captured type-1 frame with one byte changed ----
+let navOk = null;
+function checkNav() {
+  const h = $("navbase").value.replace(/[^0-9a-f]/gi, "").toLowerCase();
+  navOk = null;
+  if (!h) { $("navst").textContent = "Paste a captured navigation message to enable sending."; }
+  else if (h.length !== 60) { $("navst").textContent = "Needs 30 bytes (60 hex characters); this has " + h.length / 2 + "."; }
+  else {
+    const b = new Uint8Array(30); for (let i = 0; i < 30; i++) b[i] = parseInt(h.substr(i * 2, 2), 16);
+    if (b[0] !== 0xa5 || b[1] !== 0x31 || b[29] !== 0x7f) $("navst").textContent = "Not a navigation message (must start a531 and end 7f).";
+    else if (checksum(b) !== b[28]) $("navst").textContent = "Checksum doesn't match, so this isn't an exact copy of a captured message.";
+    else { navOk = b; $("navst").textContent = "Captured message OK. Its own arrow code is " + p2(b[2].toString(16)) + "."; }
+  }
+  $("navsend").disabled = !(navOk && wr && dev && dev.gatt.connected);
+  try { localStorage.setItem("scooty_nav", $("navbase").value); } catch (e) {}
+}
+$("navbase").addEventListener("input", checkNav);
+$("navsend").onclick = async () => {
+  checkNav();
+  const c = parseInt($("navcode").value, 16);
+  if (!navOk || !(c >= 0 && c <= 255)) { say("Arrow code must be one hex byte, like 0e.", "bad"); return; }
+  const b = navOk.slice(); b[2] = c; b[28] = checksum(b);
+  try { await wr.writeValueWithoutResponse(b); addRow("tx", CH_WRITE, b, "arrow test code " + p2(c.toString(16))); say("Sent arrow code " + p2(c.toString(16)) + ". Add a mark with what the dash shows.", "ok"); }
+  catch (e) { say("Send failed: " + e.message, "bad"); }
+};
+setInterval(() => { $("navsend").disabled = !(navOk && wr && dev && dev.gatt.connected); }, 1000);
+try { $("navbase").value = localStorage.getItem("scooty_nav") || ""; } catch (e) {}
+checkNav();
 
 // ---- export / clear ----
 const COLS = ["t", "ms", "s", "dir", "ch", "type", "len", "hex", "g", "speed", "odo", "trip", "code", "g7", "tail", "tb", "ck", "lat", "lon", "acc", "gkmh", "gage", "note"];
